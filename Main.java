@@ -140,7 +140,7 @@ public class Main extends Activity {
     Updates.check(this, update, false);
     root.addView(header);
     gemma = new Gemma(this);
-    root.addView(gemma.status);
+    root.addView(gemma.status);root.addView(gemma.controls());
     scroll = new ScrollView(this);
     feed = new LinearLayout(this);
     feed.setOrientation(1);
@@ -173,10 +173,9 @@ public class Main extends Activity {
     bar.addView(send);
     root.addView(bar);
     setContentView(root);
-    feed.addView(text("●   MÉMOIRE LOCALE     /     SEED  03", 12, mint));
+    feed.addView(text("●   MÉMOIRE LOCALE     /     SEED  04", 12, mint));
     bubble(
-        "Essaie « Je m’appelle Sami » puis « شنو سميتي؟ ».\n\n"
-            + "Tu peux aussi me dire où quelqu’un habite et où se trouve sa ville.",
+ "Focus filtre le contexte de Gemma. A/B compare les deux modes. Labo teste la sélection de neurones sur des chiffres.",
         false);
     feed.addView(button("Ajouter une leçon", v -> edit("", "")));
     scroll.addOnLayoutChangeListener(

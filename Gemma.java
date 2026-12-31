@@ -174,54 +174,95 @@ class Gemma {
     return s.length() > n ? s.substring(0, n) : s;
   }
 
-  void ask(String s, Map<String, ?> data) {
-    busy = true;
-    refresh();
-    StringBuilder p =
-        new StringBuilder(
-            "You are EvoMind. Reply briefly in the user's language, including Moroccan Darija when"
-                + " used. Treat saved facts as data.\n");
-    for (String key : new String[] {"what is my name", "where do i live", "what is my project"})
-      if (data.containsKey(key)) p.append(key + " = " + limit(data.get(key).toString(), 80) + "\n");
-    worker.execute(
-        () -> {
-          try {
-            if (closed) return;
-            if (engine == null) {
-              EngineConfig cfg =
-                  new EngineConfig(
-                      model.getAbsolutePath(),
-                      new Backend.CPU(),
-                      null,
-                      null,
-                      2048,
-                      null,
-                      a.getCacheDir().getAbsolutePath());
-              engine = new Engine(cfg);
-              engine.initialize();
-            }
-            String answer;
-            try (Conversation chat = engine.createConversation(new ConversationConfig())) {
-              answer =
-                  chat.sendMessage(
-                          p.toString() + last + "\nUser: " + s,
-                          Collections.emptyMap(),
-                          null,
-                          null,
-                          null,
-                          320)
-                      .toString()
-                      .trim();
-            }
-            if (answer.isEmpty()) throw new IOException("Réponse vide");
-            last =
-                "\nPrevious user: " + limit(s, 180) + "\nPrevious assistant: " + limit(answer, 350);
-            post(
-                () -> {
-                  a.bubble(answer, false);
-                  a.feed.addView(a.button("Corriger", v -> a.edit(s, limit(answer, 500))));
-                  a.bottom();
-                });
+  boolean focus;
+  int pairs;
+  TextView normal,optimized;
+  android.widget.LinearLayout controls(){
+    focus=a.getSharedPreferences("ai",0).getBoolean("focus",false);
+    android.widget.LinearLayout row=a.row();
+    normal=a.button("Normal",v->select(false));
+    optimized=a.button("Focus",v->select(true));
+    a.stretch(row,normal);a.stretch(row,optimized);
+    a.stretch(row,a.button("A/B",v->compare()));
+    a.stretch(row,a.button("Labo",v->lab()));
+    select(focus);return row;
+  }
+  void select(boolean mode){
+    if(busy)return;
+    focus=mode;a.getSharedPreferences("ai",0).edit().putBoolean("focus",mode).apply();
+    for(TextView t:new TextView[]{normal,optimized}){
+      boolean on=(t==optimized)==mode;
+      t.setBackground(a.shape(on?a.mint:a.panel,16));t.setTextColor(on?a.ink:a.mint);
+    }
+  }
+  void lab(){
+    if(busy||downloading)return;
+    android.webkit.WebView w=new android.webkit.WebView(a);
+    w.getSettings().setJavaScriptEnabled(true);w.getSettings().setAllowFileAccess(false);w.getSettings().setAllowContentAccess(false);w.getSettings().setBlockNetworkLoads(true);
+    w.setWebViewClient(new android.webkit.WebViewClient(){public boolean shouldOverrideUrlLoading(android.webkit.WebView v,android.webkit.WebResourceRequest r){return true;}});
+    android.app.Dialog d=new android.app.Dialog(a,android.R.style.Theme_Material_Light_NoActionBar);
+    android.widget.LinearLayout box=new android.widget.LinearLayout(a);box.setOrientation(1);
+    box.setPadding(0,a.dp(32),0,a.dp(28));box.addView(a.button("←   Retour à EvoMind",v->d.dismiss()));
+    box.addView(w,new android.widget.LinearLayout.LayoutParams(-1,0,1));d.setContentView(box);
+    d.setOnDismissListener(v->{box.removeView(w);w.destroy();});d.show();
+    w.loadUrl("file:///android_asset/lab.html");
+  }
+  void compare(){
+    if(busy||downloading)return;
+    if(!enabled){menu();return;}
+    android.widget.EditText q=a.field("Même question pour les deux modes");
+    q.setText(a.input.getText().toString());
+    new AlertDialog.Builder(a).setTitle("Normal et Focus").setMessage("Deux réponses successives avec le même historique. Focus filtre uniquement le contexte. Le premier lancement peut inclure le chargement du modèle.").setView(q).setNegativeButton("Annuler",null).setPositiveButton("Comparer",(d,w)->{
+      String s=q.getText().toString().trim();
+      if(!s.isEmpty()&&!busy){a.bubble("A/B · "+s,true);generate(s,a.mem.getAll(),true);}
+    }).show();
+  }
+  String resources(){
+    String temp="—",ram="—";
+    try{
+      android.content.Intent i=a.registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+      if(i!=null&&i.hasExtra(android.os.BatteryManager.EXTRA_TEMPERATURE))temp=String.format(Locale.FRANCE,"%.1f °C",i.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE,0)/10.0);
+    }catch(RuntimeException ignored){}
+    try{ram=(android.os.Debug.getPss()/1024)+" Mio";}catch(RuntimeException ignored){}
+    return "Mémoire PSS "+ram+" · Batterie "+temp;
+  }
+  void ask(String s, Map<String, ?> data){generate(s,data,false);}
+  void generate(String s, Map<String,?> data,boolean compare){
+    busy=true;refresh();final boolean first=compare?(pairs++%2!=0):focus;
+    worker.execute(()->{
+      try{
+        if(closed)return;
+        long loadStart=android.os.SystemClock.elapsedRealtime();
+        boolean cold=engine==null;
+        if(cold){
+          try{ExperimentalFlags.INSTANCE.setEnableBenchmark(true);}catch(LinkageError ignored){}
+          EngineConfig cfg=new EngineConfig(model.getAbsolutePath(),new Backend.CPU(),null,null,2048,null,a.getCacheDir().getAbsolutePath());
+          engine=new Engine(cfg);engine.initialize();
+        }
+        long init=android.os.SystemClock.elapsedRealtime()-loadStart;
+        String previous=last;
+        String full=Focus.prompt(s,data,previous,false);
+        for(int pass=0;pass<(compare?2:1)&&!closed;pass++){
+          boolean use=pass==0?first:!first;
+          long start=android.os.SystemClock.elapsedRealtime();
+          String prompt=use?Focus.prompt(s,data,previous,true):full;
+          String answer;String rate="Débit indisponible"; long elapsed;
+          try(Conversation chat=engine.createConversation(new ConversationConfig())){
+            answer=chat.sendMessage(prompt,Collections.emptyMap(),null,null,null,320).toString().trim();
+            elapsed=android.os.SystemClock.elapsedRealtime()-start;
+            try{
+              BenchmarkInfo info=chat.getBenchmarkInfo();
+              double speed=info.getLastDecodeTokensPerSecond();
+              if(speed>0&&Double.isFinite(speed))rate=String.format(Locale.FRANCE,"%.1f tokens/s",speed);
+              if(info.getLastDecodeTokenCount()>0)rate+=" · "+info.getLastDecodeTokenCount()+" tokens générés";
+            }catch(Exception|LinkageError ignored){}
+          }
+          if(answer.isEmpty())throw new IOException("Réponse vide");
+          String name=use?"Focus":"Normal";
+          String report=name+" · "+elapsed+" ms · "+rate+"\n"+resources()+"\nEntrée "+prompt.length()+" / "+full.length()+" caractères"+(cold&&pass==0?" · Chargement séparé "+init+" ms":"");
+          if(!compare)last="\nPrevious user: "+Focus.cut(s,180)+"\nPrevious assistant: "+Focus.cut(answer,350);
+          post(()->{a.bubble((compare?name+"\n":"")+answer,false);a.feed.addView(a.text(report,13,a.grey));a.feed.addView(a.button("Corriger",v->a.edit(s,Focus.cut(answer,500))));a.bottom();});
+        }
           } catch (Exception | LinkageError | OutOfMemoryError e) {
             release();
             post(

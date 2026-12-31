@@ -26,8 +26,9 @@ jobs:
           rustup override set 1.85.0
           rustc --test model.rs -o "$RUNNER_TEMP/test"
           "$RUNNER_TEMP/test"
-          javac -d "$RUNNER_TEMP" Brain.java Check.java
+          javac -d "$RUNNER_TEMP" Brain.java Check.java Focus.java FocusTest.java
           java -cp "$RUNNER_TEMP" ma.evomind.seed.Check
+          java -cp "$RUNNER_TEMP" ma.evomind.seed.FocusTest
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
           export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
@@ -40,7 +41,7 @@ jobs:
           bash prepare.sh
           code=$((GITHUB_RUN_NUMBER + 2))
           echo "CODE=$code" >> "$GITHUB_ENV"
-          sed -i -E "s/versionCode=\"[0-9]+\"/versionCode=\"$code\"/;s/versionName=\"[^\"]+\"/versionName=\"3.$GITHUB_RUN_NUMBER\"/" AndroidManifest.xml
+          sed -i -E "s/versionCode=\"[0-9]+\"/versionCode=\"$code\"/;s/versionName=\"[^\"]+\"/versionName=\"4.$GITHUB_RUN_NUMBER\"/" AndroidManifest.xml
           bash assemble.sh
       - name: Sign and publish
         env:
