@@ -34,6 +34,12 @@ public class Main extends Activity {
   EditText input;
   TextView count;
   boolean ready = true;
+  Gemma gemma;
+
+  protected void onDestroy() {
+    if (gemma != null) gemma.close();
+    super.onDestroy();
+  }
 
   int dp(int n) {
     return Math.round(n * getResources().getDisplayMetrics().density);
@@ -133,6 +139,8 @@ public class Main extends Activity {
     header.addView(update);
     Updates.check(this, update, false);
     root.addView(header);
+    gemma = new Gemma(this);
+    root.addView(gemma.status);
     scroll = new ScrollView(this);
     feed = new LinearLayout(this);
     feed.setOrientation(1);
@@ -165,7 +173,7 @@ public class Main extends Activity {
     bar.addView(send);
     root.addView(bar);
     setContentView(root);
-    feed.addView(text("●   MÉMOIRE LOCALE     /     SEED  02", 12, mint));
+    feed.addView(text("●   MÉMOIRE LOCALE     /     SEED  03", 12, mint));
     bubble(
         "Essaie « Je m’appelle Sami » puis « شنو سميتي؟ ».\n\n"
             + "Tu peux aussi me dire où quelqu’un habite et où se trouve sa ville.",
@@ -262,6 +270,10 @@ public class Main extends Activity {
   }
 
   void send() {
+    if (gemma.busy) {
+      input.setError("Attends la réponse en cours");
+      return;
+    }
     String s = input.getText().toString().trim();
     if (s.isEmpty()) {
       input.setError("Écris un message");
@@ -321,6 +333,10 @@ public class Main extends Activity {
       }
     }
     String a = i < 0 ? null : (String) data.get(keys.get(i));
+    if (a == null && gemma.enabled) {
+      gemma.ask(s, data);
+      return;
+    }
     if (a == null
         && Arrays.asList("hi", "hello", "hey", "bonjour", "salut", "سلام", "السلام عليكم", "مرحبا")
             .contains(k))

@@ -30,18 +30,18 @@ jobs:
           java -cp "$RUNNER_TEMP" ma.evomind.seed.Check
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
-          jar="$ANDROID_HOME/platforms/android-35/android.jar"
-          bash native.sh
-          mkdir -p out/classes
-          javac --release 8 -cp "$jar" -d out/classes Main.java Brain.java Updates.java
-          d8 --min-api 26 --lib "$jar" --output out $(find out/classes -name '*.class')
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          export LIBS="$RUNNER_TEMP/libs" ECJ="$RUNNER_TEMP/ecj.jar" R8="$RUNNER_TEMP/r8.jar"
+          mkdir -p "$LIBS"
+          (cd "$LIBS" && bash "$GITHUB_WORKSPACE/deps.sh")
+          curl -fsSL --retry 2 https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.1.31/r8-9.1.31.jar -o "$R8"
+          curl -fsSL --retry 2 https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.45.0/ecj-3.45.0.jar -o "$ECJ"
+          bash prepare.sh
           code=$((GITHUB_RUN_NUMBER + 2))
           echo "CODE=$code" >> "$GITHUB_ENV"
-          sed -i -E "s/versionCode=\"[0-9]+\"/versionCode=\"$code\"/;s/versionName=\"[^\"]+\"/versionName=\"2.$GITHUB_RUN_NUMBER\"/" AndroidManifest.xml
-          aapt package -f -M AndroidManifest.xml -S res -I "$jar" -F out/base.apk
-          cd out
-          zip -q base.apk classes.dex lib/arm64-v8a/libseed.so
-          zipalign -f 4 base.apk aligned.apk
+          sed -i -E "s/versionCode=\"[0-9]+\"/versionCode=\"$code\"/;s/versionName=\"[^\"]+\"/versionName=\"3.$GITHUB_RUN_NUMBER\"/" AndroidManifest.xml
+          bash assemble.sh
       - name: Sign and publish
         env:
           STORE: ${{ secrets.SEED_KEYSTORE_BASE64 }}
