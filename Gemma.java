@@ -23,6 +23,8 @@ class Gemma {
   boolean busy, downloading, enabled;
   Engine engine;
   String last = "";
+  final ArrayDeque<String> turns=new ArrayDeque<>();
+  void clearHistory(){worker.execute(()->{last="";turns.clear();});}
 
   Gemma(Main activity) {
     a = activity;
@@ -34,6 +36,7 @@ class Gemma {
   }
 
   void refresh() {
+    a.companion.mood(busy);
     status.setKeepScreenOn(busy || downloading);
     status.setText(
         downloading
@@ -67,7 +70,7 @@ class Gemma {
                 refresh();
               })
           .setNegativeButton("Fermer", null)
-          .setNeutralButton("Effacer le contexte", (d, w) -> worker.execute(() -> last = ""))
+          .setNeutralButton("Effacer le contexte", (d, w) -> clearHistory())
           .show();
       return;
     }
@@ -196,7 +199,7 @@ class Gemma {
     }
   }
   void lab(){
-    if(busy||downloading)return;
+    if(busy||downloading||a.matching)return;
     android.webkit.WebView w=new android.webkit.WebView(a);
     w.getSettings().setJavaScriptEnabled(true);w.getSettings().setAllowFileAccess(false);w.getSettings().setAllowContentAccess(false);w.getSettings().setBlockNetworkLoads(true);
     w.setWebViewClient(new android.webkit.WebViewClient(){public boolean shouldOverrideUrlLoading(android.webkit.WebView v,android.webkit.WebResourceRequest r){return true;}});
@@ -208,13 +211,13 @@ class Gemma {
     w.loadUrl("file:///android_asset/lab.html");
   }
   void compare(){
-    if(busy||downloading)return;
+    if(busy||downloading||a.matching)return;
     if(!enabled){menu();return;}
     android.widget.EditText q=a.field("Même question pour les deux modes");
     q.setText(a.input.getText().toString());
     new AlertDialog.Builder(a).setTitle("Normal et Focus").setMessage("Deux réponses successives avec le même historique. Focus filtre uniquement le contexte. Le premier lancement peut inclure le chargement du modèle.").setView(q).setNegativeButton("Annuler",null).setPositiveButton("Comparer",(d,w)->{
       String s=q.getText().toString().trim();
-      if(!s.isEmpty()&&!busy){a.bubble("A/B · "+s,true);generate(s,a.mem.getAll(),true);}
+      if(!s.isEmpty()&&!busy){a.bubble("A/B · "+s,true);generate(s,a.mem.getAll(),true,null);}
     }).show();
   }
   String resources(){
@@ -226,8 +229,8 @@ class Gemma {
     try{ram=(android.os.Debug.getPss()/1024)+" Mio";}catch(RuntimeException ignored){}
     return "Mémoire PSS "+ram+" · Batterie "+temp;
   }
-  void ask(String s, Map<String, ?> data){generate(s,data,false);}
-  void generate(String s, Map<String,?> data,boolean compare){
+  void ask(String s, Map<String, ?> data,String notes){generate(s,data,false,notes);}
+  void generate(String s, Map<String,?> data,boolean compare,String notes){
     busy=true;refresh();final boolean first=compare?(pairs++%2!=0):focus;
     worker.execute(()->{
       try{
@@ -241,11 +244,12 @@ class Gemma {
         }
         long init=android.os.SystemClock.elapsedRealtime()-loadStart;
         String previous=last;
-        String full=Focus.prompt(s,data,previous,false);
+        String selected=notes==null?a.companion.db.context(s):notes;
+        String full=Focus.withNotes(s,data,previous,false,selected);
         for(int pass=0;pass<(compare?2:1)&&!closed;pass++){
           boolean use=pass==0?first:!first;
           long start=android.os.SystemClock.elapsedRealtime();
-          String prompt=use?Focus.prompt(s,data,previous,true):full;
+          String prompt=use?Focus.withNotes(s,data,previous,true,selected):full;
           String answer;String rate="Débit indisponible"; long elapsed;
           try(Conversation chat=engine.createConversation(new ConversationConfig())){
             answer=chat.sendMessage(prompt,Collections.emptyMap(),null,null,null,320).toString().trim();
@@ -260,8 +264,11 @@ class Gemma {
           if(answer.isEmpty())throw new IOException("Réponse vide");
           String name=use?"Focus":"Normal";
           String report=name+" · "+elapsed+" ms · "+rate+"\n"+resources()+"\nEntrée "+prompt.length()+" / "+full.length()+" caractères"+(cold&&pass==0?" · Chargement séparé "+init+" ms":"");
-          if(!compare)last="\nPrevious user: "+Focus.cut(s,180)+"\nPrevious assistant: "+Focus.cut(answer,350);
-          post(()->{a.bubble((compare?name+"\n":"")+answer,false);a.feed.addView(a.text(report,13,a.grey));a.feed.addView(a.button("Corriger",v->a.edit(s,Focus.cut(answer,500))));a.bottom();});
+          if(!compare){turns.addLast("\nPrevious user: "+Focus.cut(s,180)+"\nPrevious assistant: "+Focus.cut(answer,350));
+            while(turns.size()>3)turns.removeFirst();
+            last=String.join("",turns);
+          }
+          post(()->{a.companion.evo.happy();a.bubble((compare?name+"\n":"")+answer,false);a.feed.addView(a.text(report,13,a.grey));a.feed.addView(a.button("Corriger",v->a.edit(s,Focus.cut(answer,500))));a.bottom();});
         }
           } catch (Exception | LinkageError | OutOfMemoryError e) {
             release();
@@ -285,7 +292,7 @@ class Gemma {
   }
 
   void release() {
-    last = "";
+    last = "";turns.clear();
     if (engine != null) {
       try {
         engine.close();
