@@ -33,10 +33,25 @@ public class Main extends Activity {
   ScrollView scroll;
   EditText input;
   TextView count;
-  boolean ready = true;
+  volatile boolean ready = true;
   Gemma gemma;
+  Companion companion;
+  boolean matching;
+  protected void onResume(){
+    super.onResume();
+    if(companion!=null)companion.refresh();
+  }
+  public void onWindowFocusChanged(boolean focused){
+    super.onWindowFocusChanged(focused);
+    if(companion!=null){if(focused)companion.refresh();else companion.stop();}
+  }
+  public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+    super.onRequestPermissionsResult(code,permissions,results);
+    if(code==91)companion.toggle(results.length>0&&results[0]==0);
+  }
 
   protected void onDestroy() {
+    if(companion!=null)companion.stop();
     if (gemma != null) gemma.close();
     super.onDestroy();
   }
@@ -139,6 +154,7 @@ public class Main extends Activity {
     header.addView(update);
     Updates.check(this, update, false);
     root.addView(header);
+    companion=new Companion(this,root);
     gemma = new Gemma(this);
     root.addView(gemma.status);root.addView(gemma.controls());
     scroll = new ScrollView(this);
@@ -151,6 +167,11 @@ public class Main extends Activity {
     bar.setPadding(dp(10), dp(8), dp(10), dp(12));
     input = field("Ton message…");
     stretch(bar, input);
+    input.addTextChangedListener(new TextWatcher(){
+      public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+      public void onTextChanged(CharSequence s,int start,int before,int count){if(count>0)companion.evo.listen();}
+      public void afterTextChanged(Editable e){}
+    });
     input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
     input.setSingleLine(true);
     input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -173,9 +194,9 @@ public class Main extends Activity {
     bar.addView(send);
     root.addView(bar);
     setContentView(root);
-    feed.addView(text("●   MÉMOIRE LOCALE     /     SEED  04", 12, mint));
+    feed.addView(text("EVO    /    مساعدك المحلي", 12, mint));
     bubble(
- "Focus filtre le contexte de Gemma. A/B compare les deux modes. Labo teste la sélection de neurones sur des chiffres.",
+ "جرب تكتب «تذكر بلي كنبغي القهوة بلا سكر»، «هدفي نقرا كل نهار» أو «ذكرني نعيط لماما». غنسولك قبل الحفظ.",
         false);
     feed.addView(button("Ajouter une leçon", v -> edit("", "")));
     scroll.addOnLayoutChangeListener(
@@ -186,6 +207,7 @@ public class Main extends Activity {
 
   void refresh() {
     count.setText("Mémo · " + mem.getAll().size());
+    if(companion!=null){companion.evo.happy();companion.mood(false);gemma.clearHistory();}
   }
 
   void bottom() {
@@ -269,7 +291,7 @@ public class Main extends Activity {
   }
 
   void send() {
-    if (gemma.busy) {
+    if (gemma.busy || matching) {
       input.setError("Attends la réponse en cours");
       return;
     }
@@ -283,7 +305,7 @@ public class Main extends Activity {
     input.requestFocus();
     bubble(s, true);
     try {
-      respond(s);
+      if(!companion.handle(s))respond(s);
     } catch (RuntimeException | LinkageError ex) {
       input.setText(s);
       input.setSelection(s.length());
@@ -310,6 +332,30 @@ public class Main extends Activity {
       bottom();
       return;
     }
+    matching=true;
+    companion.mood(true);
+    Journal.io.execute(()->{
+      String match=null, context="";
+      try{
+        context=companion.db.context(s);
+      }catch(RuntimeException error){
+        gemma.post(()->bubble("تعذر البحث فدفتري",false));
+      }
+      try{match=nearest(k,data);}catch(RuntimeException|LinkageError ignored){}
+      final String hit=match,notes=context;
+      gemma.post(()->{
+        matching=false;companion.mood(false);
+        if(hit!=null && data.get(hit).equals(mem.getString(hit,null))){
+          feed.addView(button("واش قصدك: "+hit+"؟",v->{String current=mem.getString(hit,null);if(current!=null)bubble(current,false);v.setVisibility(View.GONE);}));
+          bottom();
+        }
+        if(gemma.enabled){gemma.ask(s,mem.getAll(),notes);return;}
+        if(!notes.isEmpty()){bubble("من دفتري · نتائج قريبة\n"+notes,false);return;}
+        fallback(s,k);
+      });
+    });
+  }
+  String nearest(String k,Map<String,?> data){
     ArrayList<String> keys = new ArrayList<>(data.keySet());
     keys.removeIf(p -> p.startsWith("home ") || p.startsWith("region "));
     StringBuilder rows = new StringBuilder(k);
@@ -328,14 +374,13 @@ public class Main extends Activity {
         i = predict(buf);
       } catch (LinkageError ex) {
         ready = false;
-        bubble("Mode exact uniquement", false);
+        gemma.post(()->bubble("Mode exact uniquement",false));
       }
     }
-    String a = i < 0 ? null : (String) data.get(keys.get(i));
-    if (a == null && gemma.enabled) {
-      gemma.ask(s, data);
-      return;
-    }
+    return i<0||i>=keys.size()?null:keys.get(i);
+  }
+  void fallback(String s,String k){
+    String a=null;
     if (a == null
         && Arrays.asList("hi", "hello", "hey", "bonjour", "salut", "سلام", "السلام عليكم", "مرحبا")
             .contains(k))
@@ -356,8 +401,7 @@ public class Main extends Activity {
       return;
     }
     bubble(a, false);
-    if (i >= 0 && !keys.get(i).equals(k))
-      feed.addView(text("Matched  ·  " + keys.get(i), 13, grey));
+
     final String reply = a;
     feed.addView(button("Corriger", v -> edit(s, reply)));
     bottom();
